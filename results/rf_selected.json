@@ -1,0 +1,42 @@
+{
+  "params": {
+    "n_estimators": 200,
+    "min_samples_leaf": 5,
+    "n_jobs": -1,
+    "random_state": 42,
+    "max_features": "sqrt",
+    "max_depth": null
+  },
+  "features": [
+    "linearity_0.10",
+    "planarity_0.10",
+    "sphericity_0.10",
+    "verticality_0.10",
+    "n_neighbours_0.10",
+    "linearity_0.25",
+    "planarity_0.25",
+    "sphericity_0.25",
+    "verticality_0.25",
+    "n_neighbours_0.25",
+    "linearity_0.50",
+    "planarity_0.50",
+    "sphericity_0.50",
+    "verticality_0.50",
+    "n_neighbours_0.50",
+    "height_above_ground",
+    "z_range_0.50",
+    "red",
+    "green",
+    "blue",
+    "intensity"
+  ],
+  "model_path": "data/processed/models/rf_selected.joblib",
+  "train_sample_voxels": 833804,
+  "per_class_cap": 200000,
+  "fit_s": 231.04632829199545,
+  "peak_mem_mb_fit_and_val_predict": 1345.978368,
+  "model_mb_compressed": 147.374507,
+  "n_nodes": 5777918,
+  "val_mIoU": 0.6638322865953403,
+  "selected_by": "validation mIoU (test never used)"
+}
