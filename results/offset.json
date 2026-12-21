@@ -1,0 +1,18 @@
+{
+  "offset_xyz": [
+    1701685.435974121,
+    3111746.958984375,
+    2.2739999294281006
+  ],
+  "description": "float64 minimum of x, y, z over all files; subtract before casting to float32",
+  "crs": "RGF93 / CC44 (EPSG:3944), heights NGF-IGN69",
+  "computed_from": [
+    "train/sncf_05.ply",
+    "train/sncf_06.ply",
+    "train/sncf_10.ply",
+    "validation/sncf_09.ply",
+    "validation/sncf_11.ply",
+    "test/sncf_04.ply",
+    "test/sncf_08.ply"
+  ]
+}

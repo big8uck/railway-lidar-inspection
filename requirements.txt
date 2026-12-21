@@ -3,4 +3,5 @@ pandas
 laspy[lazrs]
 open3d
 scikit-learn
-matplotlib
+matplotlib>=3.9  # pip once fell back to 3.2.2, which breaks with numpy 2
+scipy
