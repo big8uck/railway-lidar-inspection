@@ -26,6 +26,13 @@ RGB_FEATURES = ("red", "green", "blue")
 SAMPLE_PATH = PROCESSED_DIR / "rf_train_sample.npz"
 MODEL_DIR = PROCESSED_DIR / "models"
 PRED_DIR = PROCESSED_DIR / "predictions"
+EXTRA_DIR = PROCESSED_DIR / "features_extra"
+
+
+def load_extra(path: Path) -> tuple[np.ndarray, list[str]]:
+    """Step 4b rail features for one processed file (same row order)."""
+    with np.load(EXTRA_DIR / path.parent.name / path.name) as d:
+        return d["features"], [str(s) for s in d["feature_names"]]
 
 
 def class_names() -> list[str]:
@@ -87,20 +94,23 @@ def build_balanced_sample(per_class: int, seed: int = SEED) -> dict[str, np.ndar
         chosen.append(idx if len(idx) <= per_class else rng.choice(idx, per_class, replace=False))
     chosen = np.sort(np.concatenate(chosen))
 
-    X_parts, y_parts, f_parts = [], [], []
+    X_parts, y_parts, f_parts, r_parts = [], [], [], []
     for i, f in enumerate(files):
         rows = row_all[chosen[f_all[chosen] == i]]
         X, y = load_xy(f)
         X_parts.append(X[rows])
         y_parts.append(y[rows])
         f_parts.append(np.full(len(rows), i, dtype=np.int16))
+        r_parts.append(rows.astype(np.int64))
         del X, y
     # Shuffle so the order of files/classes carries no information.
     X = np.concatenate(X_parts)
     y = np.concatenate(y_parts)
     src = np.concatenate(f_parts)
+    row = np.concatenate(r_parts)
     perm = rng.permutation(len(y))
-    return {"X": X[perm], "y": y[perm], "file_id": src[perm],
+    # file_id + row locate each sample voxel, so extra features can be joined later.
+    return {"X": X[perm], "y": y[perm], "file_id": src[perm], "row": row[perm],
             "files": np.array([f.name for f in files]), "per_class": np.int64(per_class),
             "seed": np.int64(seed), "feature_names": np.array(feature_names())}
 
@@ -110,7 +120,7 @@ def load_sample(per_class: int, rebuild: bool = False) -> dict[str, np.ndarray]:
         with np.load(SAMPLE_PATH) as d:
             s = {k: d[k] for k in d.files}
         current = [f.name for f in split_files("train")]
-        if int(s["per_class"]) == per_class and list(s["files"]) == current:
+        if int(s["per_class"]) == per_class and list(s["files"]) == current and "row" in s:
             return s
     s = build_balanced_sample(per_class)
     np.savez_compressed(SAMPLE_PATH, **s)
@@ -149,6 +159,17 @@ def miou(cm: np.ndarray, exclude: tuple[int, ...] = ()) -> float:
     keep = denom > 0
     keep[list(exclude)] = False
     return float(np.mean(tp[keep] / denom[keep]))
+
+
+def miou_present(cm: np.ndarray) -> float:
+    """HEADLINE metric: mean IoU over classes present in the ground truth.
+
+    Classes absent from the split's truth are left out, even if predicted.
+    """
+    tp = np.diag(cm).astype(float)
+    present = cm.sum(axis=1) > 0
+    denom = cm.sum(axis=0) + cm.sum(axis=1) - tp
+    return float(np.mean(tp[present] / denom[present]))
 
 
 def miou_score(y_true: np.ndarray, y_pred: np.ndarray, k: int) -> float:
