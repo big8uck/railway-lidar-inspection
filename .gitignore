@@ -1,0 +1,28 @@
+# Raw data (never commit). The splits live in the project root here,
+# and in data/ if the layout changes later.
+data/
+train/
+validation/
+test/
+*.ply
+*.las
+*.laz
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Large generated outputs
+results/**/*.npy
+results/**/*.npz
+results/**/*.ply
+results/**/*.pkl
+results/**/*.joblib
+results/cache/
+models/
+
+# OS / tools
+.DS_Store
+.ui-loop/
