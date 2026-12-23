@@ -30,3 +30,6 @@ models/
 # Models and processed arrays anywhere in the tree
 *.joblib
 data/processed/
+
+# Local assistant notes (not published)
+CLAUDE.md
