@@ -167,7 +167,7 @@ python3.11 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 The Step 5 report compares against the baseline predictions and
 `results/rf_confusion_counts.npz`. The Step 4 version of `src/evaluate.py` wrote them
-(commit `b3268ba`). To rebuild them from scratch, run that version after `train_rf.py`.
+(commit `317c909`). To rebuild them from scratch, run that version after `train_rf.py`.
 Peak memory is ≤ 2.3 GB per tile. The processed arrays need about 3.5 GB of disk.
 
 ## Data, credit and licence
@@ -182,3 +182,5 @@ Peak memory is ≤ 2.3 GB per tile. The processed arrays need about 3.5 GB of di
   [doi:10.3390/infrastructures9040071](https://doi.org/10.3390/infrastructures9040071)
 - **Code:** MIT licence (see [LICENSE](LICENSE)). The figures and tables in `results/`
   are derived from the ODbL data.
+- **AI assistance:** Developed with Claude Code as a coding assistant; problem framing,
+  experiment design and evaluation decisions are my own.
