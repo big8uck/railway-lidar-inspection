@@ -23,19 +23,19 @@ them from a LiDAR scan could help target inspections and reduce manual work on t
   data, not the model: the labelled points show it too. Stray scanner points explain
   part of it; finding the full cause needs a reference survey.
 
+![Random Forest segmentation of a 40 m section of test tile sncf_08](results/figures/hero_segmentation_sncf_08.png)
+
 ## Key decisions
 
 - **Split by tile, not by point.** Neighbouring points are almost identical, so a random
   point split would leak training data into the test set and inflate the scores.
 - **Test used once for the final model.** All choices were made on validation and the
   configuration was frozen before the run. The baseline had one earlier test run.
-- **Rail-edge errors diagnosed before more tuning.** 97 % of the Ground → Rail false
+- **Rail-edge errors located, not just counted.** 97 % of the Ground → Rail false
   positives lie within 10 cm of a true rail, so the limit is the 5 cm voxel size and the
   label boundary, not confusion with sleepers.
 - **Physical plausibility checks.** Gauge is compared with the 1435 mm standard and the
   rail head with its nominal 72 mm width. Slices with a head wider than 90 mm are rejected.
-
-![Random Forest segmentation of a 40 m section of test tile sncf_08](results/figures/hero_segmentation_sncf_08.png)
 
 ## Approach
 
