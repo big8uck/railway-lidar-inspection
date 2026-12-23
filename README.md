@@ -7,6 +7,9 @@ data is the French (SNCF) part of [Rail3D](https://github.com/akharroubi/Rail3D)
 7 tiles of 100 m with 66.5 M points in total. It uses hand-made geometric
 features and a Random Forest, and runs on a laptop (Apple Silicon, 8 GB RAM, no GPU).
 
+**Why it matters:** wrong gauge or excessive twist can derail a train, and measuring
+them from a LiDAR scan could help target inspections and reduce manual work on the track.
+
 ## Highlights
 
 - **Segmentation:** test mIoU rose from **0.65 to 0.75** with track-aligned rail
@@ -15,10 +18,22 @@ features and a Random Forest, and runs on a laptop (Apple Silicon, 8 GB RAM, no 
 - **Measuring the track:** gauge measured from *predicted* rail points differs from
   gauge measured from *labelled* rail points by **2.5 mm RMSE** (cant 1.6 mm,
   twist 0.66 mm/m). The segmentation is good enough to measure the track.
-- **Honest diagnosis:** the remaining rail errors sit at the rail edge (97 % of the
-  Ground → Rail false positives lie within 10 cm of a true rail). One track measures
-  5-17 mm narrower than the other in every tile. The labels show this too, so the model does not
-  cause it. Stray scanner points on the inner side of the rail explain only part of it.
+- **Sanity-checking the output:** flagged a physically implausible gauge (one track
+  measures 5-17 mm narrower than the other in every tile) and traced it to the scan
+  data, not the model: the labelled points show it too. Stray scanner points explain
+  part of it; finding the full cause needs a reference survey.
+
+## Key decisions
+
+- **Split by tile, not by point.** Neighbouring points are almost identical, so a random
+  point split would leak training data into the test set and inflate the scores.
+- **Test used once for the final model.** All choices were made on validation and the
+  configuration was frozen before the run. The baseline had one earlier test run.
+- **Rail-edge errors diagnosed before more tuning.** 97 % of the Ground → Rail false
+  positives lie within 10 cm of a true rail, so the limit is the 5 cm voxel size and the
+  label boundary, not confusion with sleepers.
+- **Physical plausibility checks.** Gauge is compared with the 1435 mm standard and the
+  rail head with its nominal 72 mm width. Slices with a head wider than 90 mm are rejected.
 
 ![Random Forest segmentation of a 40 m section of test tile sncf_08](results/figures/hero_segmentation_sncf_08.png)
 
@@ -87,6 +102,9 @@ a label. Development was on validation. Test was run for reporting only.
 |---|---|---|---|---|---|
 | validation | −1.3 mm | 3.3 mm | −0.3 mm | 1.6 mm | 0.62 mm/m |
 | **test** | **−1.0 mm** | **2.5 mm** | **+0.1 mm** | **1.6 mm** | **0.66 mm/m** |
+
+The 2.5 mm RMSE is the agreement between predicted and labelled rail points, not the
+absolute accuracy of the gauge, which is about ±1-2 cm per slice.
 
 The extra Ground voxels that the model calls Rail lie 12-15 cm below the rail top. The
 gauge is measured 0-30 mm below the top, so it ignores them.
