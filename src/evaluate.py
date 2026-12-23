@@ -1,26 +1,27 @@
-"""Step 4b: evaluate the selected Random Forest on validation and test.
+"""Step 5: evaluate the FROZEN final configuration (results/rf_best.json).
 
-  - predict every 5 cm voxel of validation and test; save compressed uint8
-    predictions to data/processed/predictions/<split>/<name>.npz
-  - per-class IoU, precision, recall, mIoU (validation and test)
-  - test mIoU with and without Signalling (test has no Signalling voxels)
-  - row-normalised confusion matrix (test)
-  - permutation importance on a class-balanced validation sample
-  - top-down render of one test tile: truth, prediction, errors only
-  - training/prediction time, model size, peak memory; tuning and ablations
-Report: results/rf_baseline.md (+ figures in results/figures/).
+Run this ONCE on test, after the final configuration was chosen on validation
+(src/select_final.py). It never changes the choice.
+
+  - features: the 21 Step-3 features + the 5 rail features
+    (data/processed/features_extra/, src/features_rail.py), built exactly
+    as in training (improve_rf.design)
+  - predict validation and test; apply the smoothing step if the config has
+    one; save compressed uint8 predictions to
+    data/processed/predictions/<split>_final/<name>.npz
+  - per-class IoU, precision, recall, mIoU over classes present in the truth
+  - side by side with the baseline (results/rf_confusion_counts.npz and the
+    baseline predictions in data/processed/predictions/<split>/)
+  - Ground->Rail false positives and the share within 10 cm of a true rail
+  - confusion matrix (test) and a top-down render of one test tile
+Report: results/final_test.md (+ figures in results/figures/).
+
+The Step-4 baseline report (results/rf_baseline.md) was written by an
+earlier version of this script (git history, commit b3268ba); it is not
+overwritten.
 
 Usage:
     .venv/bin/python src/evaluate.py [--tile sncf_08]
-
-Plain-language notes
-- Permutation importance: shuffle one feature's column (break its link to
-  the labels) and measure how much validation mIoU drops. A big drop means
-  the model relies on that feature. Unlike the "impurity" importance built
-  into Random Forests, it is measured on held-out data and is not biased
-  towards features with many distinct values. Caveat: if two features carry
-  the same information (e.g. linearity at 0.25 and 0.50 m), shuffling one
-  barely hurts because the other covers for it, so both can look unimportant.
 """
 
 from __future__ import annotations
@@ -36,83 +37,69 @@ import numpy as np
 import pandas as pd
 from matplotlib.colors import ListedColormap
 from matplotlib.patches import Patch
-from sklearn.inspection import permutation_importance
+from scipy.spatial import cKDTree
 
+from improve_rf import smooth_labels, split_matrix
 from inspect_data import md_table
 from pointio import PROJECT_ROOT, RESULTS_DIR
-from rfcommon import (
-    PRED_DIR, SEED, class_names, column_indices, confusion, load_xy, miou, miou_score,
-    per_class_metrics, split_files,
-)
+from rfcommon import PRED_DIR, class_names, confusion, miou_present, per_class_metrics, split_files
 from runinfo import run_isolated
-from sanity_checks import BOX_EDGE, BOX_FILL, GRID, INK, INK2, LABEL_COLOURS, SEQ, raster_top
+from sanity_checks import INK, INK2, LABEL_COLOURS, SEQ, raster_top
 from train_rf import predict_file
 
 FIG_DIR = RESULTS_DIR / "figures"
-PERM_PER_CLASS = 20_000
-PERM_REPEATS = 3
+NEAR_RAIL_M = 0.10
 
 
-def load_selected() -> tuple[dict, dict]:
-    info = json.loads((RESULTS_DIR / "rf_selected.json").read_text())
-    bundle = joblib.load(PROJECT_ROOT / info["model_path"])
-    return info, bundle
+def load_final() -> tuple[dict, dict]:
+    info = json.loads((RESULTS_DIR / "rf_best.json").read_text())
+    if not info.get("frozen"):
+        raise SystemExit("rf_best.json is not frozen: run src/select_final.py first (validation only).")
+    return info, joblib.load(PROJECT_ROOT / info["model_path"])
 
 
-def cols_for(bundle: dict) -> list[int]:
-    """Column indices of the model's features in the stored feature matrix."""
-    with np.load(split_files("validation")[0]) as d:
-        all_names = [str(s) for s in d["feature_names"]]
-    drop = [n for n in all_names if n not in bundle["features"]]
-    return column_indices(all_names, drop)
+def near_rail(xyz: np.ndarray, lab: np.ndarray, pred: np.ndarray, g: int, r: int) -> tuple[int, int]:
+    """Ground->Rail false positives and how many lie within 10 cm (3D) of a true rail voxel."""
+    fp = (lab == g) & (pred == r)
+    if not fp.any():
+        return 0, 0
+    d, _ = cKDTree(xyz[lab == r]).query(xyz[fp], distance_upper_bound=NEAR_RAIL_M + 1e-6, workers=-1)
+    return int(fp.sum()), int((d <= NEAR_RAIL_M).sum())
 
 
 # --------------------------------------------------------------------------- #
-# Jobs that load the model (each in its own process)
+# Job that loads the model (own process)
 # --------------------------------------------------------------------------- #
 def predict_split(split: str) -> dict:
-    _, bundle = load_selected()
-    model, cols = bundle["model"], cols_for(bundle)
-    k = len(class_names())
+    info, bundle = load_final()
+    model, cfg, radius = bundle["model"], bundle["config"], info["smoothing_radius_m"]
+    names = class_names()
+    k, g, r = len(names), names.index("Ground"), names.index("Rail")
     cm = np.zeros((k, k), dtype=np.int64)
-    per_file = {}
+    per_file, fp_stats = {}, {"final": [0, 0], "baseline": [0, 0]}
+    out_dir = PRED_DIR / f"{split}_final"
+    out_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.perf_counter()
     for f in split_files(split):
-        X, y = load_xy(f)
-        pred = predict_file(model, X[:, cols])
-        out = PRED_DIR / split / f.name
-        out.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(out, pred=pred)
+        X, y, fnames = split_matrix(f, cfg)
+        if fnames != bundle["features"]:
+            raise SystemExit(f"Feature mismatch for {f.name}: {fnames} vs {bundle['features']}")
+        pred = predict_file(model, X)
+        del X
+        with np.load(f) as d:
+            xyz = d["xyz"].astype(np.float64)
+        if radius:
+            pred = smooth_labels(xyz, pred, radius, k)
+        np.savez_compressed(out_dir / f.name, pred=pred)
         c = confusion(y, pred, k)
         cm += c
-        per_file[f.stem] = {"voxels": int(len(y)), "mIoU": miou(c)}
-        del X, y, pred
-    return {"cm": cm.tolist(), "predict_s": time.perf_counter() - t0, "per_file": per_file}
-
-
-def perm_importance() -> dict:
-    """Permutation importance (mIoU drop) on a class-balanced validation sample."""
-    _, bundle = load_selected()
-    model, cols = bundle["model"], cols_for(bundle)
-    k = len(class_names())
-    rng = np.random.default_rng(SEED)
-    Xs, ys = [], []
-    for f in split_files("validation"):
-        X, y = load_xy(f)
-        Xs.append(X[:, cols])
-        ys.append(y)
-    X, y = np.concatenate(Xs), np.concatenate(ys)
-    del Xs, ys
-    keep = np.concatenate([
-        idx if len(idx) <= PERM_PER_CLASS else rng.choice(idx, PERM_PER_CLASS, replace=False)
-        for idx in (np.flatnonzero(y == c) for c in np.unique(y))])
-    X, y = X[keep], y[keep]
-    t0 = time.perf_counter()
-    r = permutation_importance(model, X, y, scoring=lambda est, A, b: miou_score(b, est.predict(A), k),
-                               n_repeats=PERM_REPEATS, random_state=SEED, n_jobs=1)
-    return {"features": bundle["features"], "mean": r.importances_mean.tolist(),
-            "std": r.importances_std.tolist(), "n": int(len(y)),
-            "baseline_mIoU": miou_score(y, model.predict(X), k), "seconds": time.perf_counter() - t0}
+        per_file[f.stem] = {"voxels": int(len(y)), "mIoU (present)": miou_present(c)}
+        for tag, p in (("final", pred), ("baseline", np.load(PRED_DIR / split / f.name)["pred"])):
+            a, b = near_rail(xyz, y, p, g, r)
+            fp_stats[tag][0] += a
+            fp_stats[tag][1] += b
+        del xyz, y, pred
+    return {"cm": cm.tolist(), "seconds": time.perf_counter() - t0, "per_file": per_file, "fp": fp_stats}
 
 
 # --------------------------------------------------------------------------- #
@@ -148,31 +135,11 @@ def plot_confusion(cm: np.ndarray, names: list[str], out, title: str) -> None:
     plt.close(fig)
 
 
-def plot_importance(imp: dict, out) -> None:
-    order = np.argsort(imp["mean"])
-    f = np.array(imp["features"])[order]
-    m = np.array(imp["mean"])[order]
-    s = np.array(imp["std"])[order]
-    fig, ax = plt.subplots(figsize=(7.5, 6.5))
-    ax.barh(range(len(f)), m, xerr=s, color=BOX_FILL, edgecolor=BOX_EDGE, linewidth=0.8,
-            error_kw=dict(ecolor=INK2, lw=1, capsize=2), height=0.7)
-    ax.set_yticks(range(len(f)), f)
-    ax.axvline(0, color=INK2, linewidth=0.8)
-    ax.grid(axis="x", color=GRID, linewidth=0.6)
-    ax.set_axisbelow(True)
-    ax.set_xlabel("drop in mIoU when the feature is shuffled")
-    ax.set_title(f"Permutation importance (validation, balanced sample of {imp['n']:,} voxels, "
-                 f"{PERM_REPEATS} repeats)", loc="left", fontsize=9)
-    fig.tight_layout()
-    fig.savefig(out, dpi=140)
-    plt.close(fig)
-
-
-def plot_topdown_errors(tile: str, names: list[str], out) -> dict:
+def plot_topdown_errors(tile: str, names: list[str], pred_dir, label: str, out) -> dict:
     src = next(p for p in split_files("test") if p.stem == tile)
     with np.load(src) as d:
         xyz, lab, tdir = d["xyz"].astype(np.float64), d["label"], d["track_dir"]
-    with np.load(PRED_DIR / "test" / src.name) as d:
+    with np.load(pred_dir / src.name) as d:
         pred = d["pred"]
     c = xyz[:, :2] - xyz[:, :2].mean(axis=0)
     u, v, z = c @ tdir, c @ np.array([-tdir[1], tdir[0]]), xyz[:, 2]
@@ -199,7 +166,7 @@ def plot_topdown_errors(tile: str, names: list[str], out) -> dict:
                    ncol=6, loc="lower left", bbox_to_anchor=(0, 1.0), frameon=False,
                    handlelength=1.2, columnspacing=1.2, borderaxespad=0.2)
     axes[1].imshow(p_img, origin="lower", extent=ext, cmap=cmap6, vmin=-0.5, vmax=5.5, interpolation="nearest")
-    axes[1].set_title("Random Forest prediction", loc="left")
+    axes[1].set_title(f"Prediction: Random Forest {label}", loc="left")
     axes[2].imshow(e_img, origin="lower", extent=ext, cmap=cmap7, vmin=-0.5, vmax=6.5, interpolation="nearest")
     axes[2].set_title(f"Errors only, coloured by TRUE class ({100 * wrong.mean():.1f} % of voxels wrong; "
                       "pale = correct)", loc="left")
@@ -215,20 +182,24 @@ def plot_topdown_errors(tile: str, names: list[str], out) -> dict:
 # --------------------------------------------------------------------------- #
 # Report
 # --------------------------------------------------------------------------- #
-def ablation_table(path) -> str:
-    if not path.exists():
-        return "Not run."
-    abl = pd.read_csv(path)
-    ref = abl.iloc[0]
+def side_by_side(cm_b: np.ndarray, cm_f: np.ndarray, names: list[str]) -> pd.DataFrame:
+    b = per_class_metrics(cm_b, names).set_index("class")
+    f = per_class_metrics(cm_f, names).set_index("class")
     rows = []
-    for _, d in abl.iterrows():
-        rows.append({
-            "run": d["run"], "dropped": d["dropped"],
-            "val mIoU": f"{d['val_mIoU']:.4f}", "Δ mIoU": f"{d['val_mIoU'] - ref['val_mIoU']:+.4f}",
-            "Rail IoU": f"{d['IoU Rail']:.4f}", "Δ Rail": f"{d['IoU Rail'] - ref['IoU Rail']:+.4f}",
-            "Wires IoU": f"{d['IoU Wires']:.4f}", "Δ Wires": f"{d['IoU Wires'] - ref['IoU Wires']:+.4f}",
-        })
-    return md_table(pd.DataFrame(rows))
+    for n in names:
+        absent = cm_f[names.index(n)].sum() == 0
+        cell = (lambda x: "–") if absent else (lambda x: f"{x:.3f}")  # noqa: E731
+        rows.append({"class": n, "true voxels": int(cm_f[names.index(n)].sum()),
+                     "IoU baseline": cell(b.loc[n, "IoU"]), "IoU final": cell(f.loc[n, "IoU"]),
+                     "Δ IoU": "–" if absent else f"{f.loc[n, 'IoU'] - b.loc[n, 'IoU']:+.3f}",
+                     "precision baseline": cell(b.loc[n, "precision"]), "precision final": cell(f.loc[n, "precision"]),
+                     "recall baseline": cell(b.loc[n, "recall"]), "recall final": cell(f.loc[n, "recall"])})
+    return pd.DataFrame(rows)
+
+
+def fp_line(name: str, fp: list[int]) -> str:
+    share = 100 * fp[1] / fp[0] if fp[0] else float("nan")
+    return f"| {name} | {fp[0]:,} | {fp[1]:,} | {share:.1f} % |"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -237,77 +208,68 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     FIG_DIR.mkdir(parents=True, exist_ok=True)
     names = class_names()
-    sig = names.index("Signalling")
-    info = json.loads((RESULTS_DIR / "rf_selected.json").read_text())
+    info, _ = load_final()
+    label = info["configuration"]
+    radius_txt = f"{info['smoothing_radius_m']:.2f} m" if info["smoothing_radius_m"] else "none"
+    base =np.load(RESULTS_DIR / "rf_confusion_counts.npz")
 
     res = {}
     for split in ("validation", "test"):
         print(f"  predicting {split} ...", end="", flush=True)
         res[split] = run_isolated(predict_split, (split,))
-        print(f" {res[split]['predict_s']:.0f}s, peak {res[split]['peak_mem_mb']:.0f} MB", flush=True)
-    cm_val, cm_test = np.array(res["validation"]["cm"]), np.array(res["test"]["cm"])
-    np.savez_compressed(RESULTS_DIR / "rf_confusion_counts.npz", validation=cm_val, test=cm_test,
+        print(f" {res[split]['seconds']:.0f}s, peak {res[split]['peak_mem_mb']:.0f} MB, "
+              f"mIoU {miou_present(np.array(res[split]['cm'])):.4f}", flush=True)
+    cm = {s: np.array(res[s]["cm"]) for s in res}
+    np.savez_compressed(RESULTS_DIR / "final_confusion_counts.npz", validation=cm["validation"], test=cm["test"],
                         classes=np.array(names))
+    if abs(miou_present(cm["validation"]) - info["val_mIoU_present"]) > 1e-6:
+        print(f"WARNING: validation mIoU {miou_present(cm['validation']):.6f} differs from rf_best.json "
+              f"{info['val_mIoU_present']:.6f}")
 
-    print("  permutation importance ...", end="", flush=True)
-    imp = run_isolated(perm_importance, ())
-    print(f" {imp['seconds']:.0f}s", flush=True)
+    plot_confusion(cm["test"], names, FIG_DIR / "final_confusion_test.png",
+                   f"Test confusion matrix, final Random Forest {label} (5 cm voxels)")
+    render = plot_topdown_errors(args.tile, names, PRED_DIR / "test_final", label,
+                                 FIG_DIR / f"final_topdown_errors_{args.tile}.png")
 
-    plot_confusion(cm_test, names, FIG_DIR / "rf_confusion_test.png",
-                   "Test confusion matrix, Random Forest baseline (5 cm voxels)")
-    plot_confusion(cm_val, names, FIG_DIR / "rf_confusion_validation.png",
-                   "Validation confusion matrix, Random Forest baseline (5 cm voxels)")
-    plot_importance(imp, FIG_DIR / "rf_permutation_importance.png")
-    render = plot_topdown_errors(args.tile, names, FIG_DIR / f"rf_topdown_errors_{args.tile}.png")
-
-    tun = pd.read_csv(RESULTS_DIR / "rf_tuning.csv")
-    tun_t = tun[["run", "max_features", "max_depth", "val_mIoU", "fit_s", "peak_mem_mb", "n_nodes", "model_mb"]]
-    imp_df = pd.DataFrame({"feature": imp["features"], "mIoU drop (mean)": imp["mean"],
-                           "std": imp["std"]}).sort_values("mIoU drop (mean)", ascending=False)
+    g, r = names.index("Ground"), names.index("Rail")
+    absent = [n for i, n in enumerate(names) if cm["test"][i].sum() == 0]
     pf = pd.DataFrame([{"split": s, "file": f, **v} for s in res for f, v in res[s]["per_file"].items()])
-
-    L = ["# Step 4: Random Forest baseline", "",
-         f"Generated by `src/evaluate.py` on {time.strftime('%Y-%m-%d %H:%M')}.",
+    L = ["# Step 5: final model on the test split (one-time evaluation)", "",
+         f"Generated by `src/evaluate.py` on {time.strftime('%Y-%m-%d %H:%M')}. "
          "**All metrics are on 5 cm voxels, not raw points.**", "",
          "## Setup", "",
-         f"- Training data: class-balanced sample from TRAIN only, up to {info['per_class_cap']:,} voxels "
-         f"per class ({info['train_sample_voxels']:,} voxels in total), seed {SEED}.",
-         f"- Model: `RandomForestClassifier` with {json.dumps(info['params'])}.",
-         f"- Features: all {len(info['features'])} features from Step 3, unchanged.",
-         "- Selection: best validation mIoU over the grid below. The test split was not used for any decision.",
-         "", "### Tuning grid (validation)", "", md_table(tun_t, "{:.4f}"), "",
-         "## Results", "",
-         "| split | mIoU | mIoU without Signalling |", "|---|---|---|",
-         f"| validation | {miou(cm_val):.4f} | {miou(cm_val, exclude=(sig,)):.4f} |",
-         f"| test | {miou(cm_test):.4f} | {miou(cm_test, exclude=(sig,)):.4f} |", "",
-         "Test has no Signalling voxels. 'mIoU' on test still counts Signalling as IoU = 0 if the model "
-         "predicts any Signalling there (all such predictions are false positives); "
-         "'without Signalling' leaves that class out of the mean.", "",
-         "### Validation per class", "", md_table(per_class_metrics(cm_val, names), "{:.3f}"), "",
-         "### Test per class", "", md_table(per_class_metrics(cm_test, names), "{:.3f}"), "",
-         "### mIoU per file", "", md_table(pf, "{:.4f}"), "",
-         "Figures: `results/figures/rf_confusion_test.png` (row-normalised), "
-         "`results/figures/rf_confusion_validation.png`, "
-         f"`results/figures/rf_topdown_errors_{args.tile}.png` "
-         f"({render['error_pct']:.1f} % of that tile's voxels wrong).", "",
-         "## Permutation importance (validation)", "",
-         f"Class-balanced validation sample of {imp['n']:,} voxels (≤ {PERM_PER_CLASS:,} per class), "
-         f"{PERM_REPEATS} repeats, score = mIoU on that sample (baseline {imp['baseline_mIoU']:.4f}). "
-         "Correlated features share credit, so a low value does not prove a feature is useless.", "",
-         md_table(imp_df, "{:.4f}"), "", "Figure: `results/figures/rf_permutation_importance.png`", "",
-         "## Ablations (validation; same settings, retrained)", "",
-         "Δ = change against the model with all features.", "",
-         ablation_table(RESULTS_DIR / "rf_ablations.csv"), "",
-         "## Cost", "",
-         f"- Training (selected model): {info['fit_s']:.0f} s on 8 CPU cores; "
-         f"peak memory {info['peak_mem_mb_fit_and_val_predict']:,.0f} MB (fit + validation prediction).",
-         f"- Model: {info['n_nodes']:,} tree nodes; {info['model_mb_compressed']:.0f} MB on disk (joblib, compressed).",
-         f"- Prediction: validation {res['validation']['predict_s']:.0f} s "
-         f"(peak {res['validation']['peak_mem_mb']:,.0f} MB), test {res['test']['predict_s']:.0f} s "
-         f"(peak {res['test']['peak_mem_mb']:,.0f} MB), including model loading.",
-         f"- Permutation importance: {imp['seconds']:.0f} s.", ""]
-    (RESULTS_DIR / "rf_baseline.md").write_text("\n".join(L))
-    print(f"Wrote {RESULTS_DIR / 'rf_baseline.md'}")
+         f"- Final configuration (frozen before this run, chosen on validation): **{label}**. "
+         f"{info.get('choice_reason', '')}",
+         f"- Model: `{info['model_path']}`, `RandomForestClassifier` with {json.dumps(info['params'])}; "
+         "21 Step-3 features + 5 rail features (track alignment and vertical-cylinder z features).",
+         f"- Smoothing radius: {radius_txt} (majority label within the radius, after the Random Forest).",
+         "- Baseline: the Step-4 Random Forest (21 features), from `results/rf_baseline.md`.",
+         f"- Headline metric: mIoU over the classes present in the split's ground truth. "
+         f"Absent from test: {', '.join(absent) or 'none'}.", "",
+         "## Headline", "",
+         "| split | baseline mIoU | final mIoU | Δ |", "|---|---|---|---|"]
+    for s in ("validation", "test"):
+        mb, mf = miou_present(base[s]), miou_present(cm[s])
+        L.append(f"| {s} | {mb:.4f} | {mf:.4f} | {mf - mb:+.4f} |")
+    L += ["", "## Test per class (baseline vs final)", "", md_table(side_by_side(base["test"], cm["test"], names)), "",
+          "'–' = class absent from the test truth (not part of the mIoU).", "",
+          "## Ground → Rail false positives (test)", "",
+          f"Ground voxels predicted as Rail, and how many lie within {100 * NEAR_RAIL_M:.0f} cm (3D) "
+          "of a voxel labelled Rail.", "",
+          "| model | Ground→Rail FP | within 10 cm of a true rail | share |", "|---|---|---|---|",
+          fp_line("baseline", res["test"]["fp"]["baseline"]), fp_line(f"final {label}", res["test"]["fp"]["final"]),
+          "", f"Confusion-matrix check: final Ground→Rail = {int(cm['test'][g, r]):,}.", "",
+          "## mIoU per file (final)", "", md_table(pf, "{:.4f}"), "",
+          "## Figures", "",
+          "- `results/figures/final_confusion_test.png`: row-normalised test confusion matrix.",
+          f"- `results/figures/final_topdown_errors_{args.tile}.png`: truth, prediction and errors "
+          f"({render['error_pct']:.1f} % of that tile's voxels wrong).", "",
+          "## Cost", "",
+          f"- Prediction (features loaded, model, smoothing, near-rail check): validation "
+          f"{res['validation']['seconds']:.0f} s (peak {res['validation']['peak_mem_mb']:,.0f} MB), "
+          f"test {res['test']['seconds']:.0f} s (peak {res['test']['peak_mem_mb']:,.0f} MB).", ""]
+    (RESULTS_DIR / "final_test.md").write_text("\n".join(L))
+    print(f"Wrote {RESULTS_DIR / 'final_test.md'}")
     return 0
 
 

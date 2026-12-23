@@ -159,10 +159,10 @@ def smooth_labels(xyz: np.ndarray, pred: np.ndarray, r: float, k: int) -> np.nda
     return out
 
 
-def smooth_job(tag: str) -> dict:
+def smooth_job(tag: str, radii: tuple[float, ...] = SMOOTH_RADII) -> dict:
     k = len(class_names())
     res = {}
-    for r in SMOOTH_RADII:
+    for r in radii:
         cm = np.zeros((k, k), dtype=np.int64)
         t0 = time.perf_counter()
         out_dir = PRED_DIR / f"validation_{tag}_smooth{r:.2f}"

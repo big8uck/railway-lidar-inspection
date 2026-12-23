@@ -33,3 +33,14 @@ Same Random Forest settings for every row: {"n_estimators": 200, "min_samples_le
 | +A+B+C (r = 0.10 m) | 0.8652 | 0.9630 | 0.7729 | 0.8056 | 0.9519 | 0.1127 | 0.9361 | 0.3112 |
 
 Figure: `results/figures/rf_rail_crop_sncf_09.png` (baseline vs best, 20 m rail section).
+
+## Final choice: +A or +A+C
+
+Added by `src/select_final.py`. Smoothing (C) at r = 0.10 m on the +A predictions, validation only.
+
+| configuration | val mIoU | Ground | Vegetation | Rail | Poles | Wires | Signalling | Fence | Installation | Ground→Rail FP |
+|---|---|---|---|---|---|---|---|---|---|---|
+| +A | 0.7315 | 0.8678 | 0.9646 | 0.7703 | 0.8257 | 0.9624 | 0.1642 | 0.9562 | 0.3406 | 31,160 |
+| +A+C (r = 0.10 m) | 0.7388 | 0.8657 | 0.9641 | 0.7755 | 0.8418 | 0.9642 | 0.1922 | 0.9606 | 0.3467 | 28,574 |
+
+**Final configuration (frozen): +A+C (r = 0.10 m).** Higher validation mIoU over present classes (0.7388 vs 0.7315). Test was not used.

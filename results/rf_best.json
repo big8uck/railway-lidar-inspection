@@ -1,11 +1,11 @@
 {
-  "configuration": "+A",
+  "configuration": "+A+C (r = 0.10 m)",
   "model_path": "data/processed/models/rf_best.joblib",
   "feature_config": {
     "extra": true,
     "ratios": false
   },
-  "smoothing_radius_m": null,
+  "smoothing_radius_m": 0.1,
   "params": {
     "n_estimators": 200,
     "min_samples_leaf": 5,
@@ -14,6 +14,10 @@
     "max_features": "sqrt",
     "max_depth": null
   },
-  "val_mIoU_present": 0.7314712972429536,
-  "selected_by": "validation mIoU over present classes; test never used"
+  "val_mIoU_present": 0.7388478177544653,
+  "selected_by": "validation mIoU over present classes; test never used",
+  "val_mIoU_plusA": 0.7314712972429536,
+  "val_mIoU_plusA_C": 0.7388478177544653,
+  "choice_reason": "Higher validation mIoU over present classes (0.7388 vs 0.7315). Test was not used.",
+  "frozen": true
 }
