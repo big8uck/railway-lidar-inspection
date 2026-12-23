@@ -1,41 +1,57 @@
-# Rail3D point-cloud segmentation
+# Rail3D point-cloud segmentation and track geometry
 
-This project labels every point of a railway LiDAR scan as one of 8 classes:
-ground, vegetation, rail, poles, wires, signalling, fence or installation. It
-uses hand-made geometric features and a Random Forest, and runs on a laptop
-(Apple Silicon, 8 GB RAM, no GPU).
+This project labels a railway LiDAR scan point by point into 8 classes: ground,
+vegetation, rail, poles, wires, signalling, fence and installation. It then
+measures the track (gauge, cant, twist) from the points labelled as rail. The
+data is the French (SNCF) part of [Rail3D](https://github.com/akharroubi/Rail3D):
+7 tiles of 100 m with 66.5 M points in total. It uses hand-made geometric
+features and a Random Forest, and runs on a laptop (Apple Silicon, 8 GB RAM, no GPU).
 
-- **Data:** [Rail3D](https://github.com/akharroubi/Rail3D), French (SNCF) subset
-  (ODbL licence). The data has 7 consecutive 100 m tiles of a double-track
-  line, with about 9-11 M points per tile. The split is by tile: train 05, 06
-  and 10; validation 09 and 11; test 04 and 08.
-- **Pipeline:** 5 cm voxel downsampling → 21 per-voxel features (eigenvalue
-  shape at 0.10/0.25/0.50 m, neighbour counts, height above local ground,
-  z range, RGB, intensity) → 5 rail features (track alignment, height above
-  the lowest/median point in a vertical cylinder, local z spread) → Random
-  Forest (200 trees, class-balanced training sample) → majority-label
-  smoothing within 0.10 m.
-- **Rule:** I made all design and tuning decisions on validation. I froze the
-  final configuration before the test run, and evaluated it on test once.
+## Highlights
 
-## Results
+- **Segmentation:** test mIoU rose from **0.65 to 0.75** with track-aligned rail
+  features and light spatial smoothing (poles 0.59 → 0.85, fence 0.57 → 0.88,
+  wires 0.90 → 0.96). The final model was evaluated on test once.
+- **Measuring the track:** gauge measured from *predicted* rail points differs from
+  gauge measured from *labelled* rail points by **2.5 mm RMSE** (cant 1.6 mm,
+  twist 0.66 mm/m). The segmentation is good enough to measure the track.
+- **Honest diagnosis:** the remaining rail errors sit at the rail edge (97 % of the
+  Ground → Rail false positives lie within 10 cm of a true rail). One track measures
+  5-17 mm narrower than the other in every tile. The labels show this too, so the model does not
+  cause it. Stray scanner points on the inner side of the rail explain only part of it.
 
-All metrics are on 5 cm voxels, not raw points. mIoU is the mean IoU over the
-classes present in the split's ground truth. The test split has no
-Signalling voxels, so its mean uses 7 classes.
+![Random Forest segmentation of a 40 m section of test tile sncf_08](results/figures/hero_segmentation_sncf_08.png)
+
+## Approach
+
+1. **Preprocess** (`src/preprocess.py`): subtract one global offset, then downsample
+   to 5 cm voxels (mean position, majority label). Split by tile: train 05, 06 and 10;
+   validation 09 and 11; test 04 and 08.
+2. **Features** (`src/features.py`, `src/features_rail.py`): 21 per-voxel features
+   (eigenvalue shape at 0.10/0.25/0.50 m, neighbour counts, height above local ground,
+   z range, RGB, intensity) and 5 rail features (track alignment, height above the
+   lowest/median point in a vertical cylinder, local z spread).
+3. **Model** (`src/train_rf.py`, `src/improve_rf.py`, `src/select_final.py`): a Random
+   Forest (200 trees, class-balanced training sample), then majority-label smoothing
+   within 0.10 m. All choices were made on validation, and the configuration was
+   frozen before the test run (`src/evaluate.py`).
+4. **Track geometry** (`src/geometry.py`): map rail voxels back to the raw points.
+   Find the 4 rails and pair them into 2 tracks. In 0.5 m slices, measure the rail top
+   and the inner edge of the rail head. Compute gauge, cant and twist (3 m base).
+
+## Segmentation results
+
+All metrics are on 5 cm voxels, not raw points. mIoU is the mean IoU over the classes
+present in the split's ground truth. Test has no Signalling voxels, so its mean uses
+7 classes. If Signalling counts as 0, the final test mIoU is 0.656 (baseline 0.570).
 
 | model | validation mIoU | test mIoU |
 |---|---|---|
 | Baseline RF (21 features) | 0.664 | 0.651 |
 | + rail features (+A) | 0.731 | – |
-| **Final: + rail features + smoothing r = 0.10 m (+A+C)** | **0.739** | **0.750** |
+| **Final: + rail features + smoothing r = 0.10 m** | **0.739** | **0.750** |
 
-If the absent Signalling class counts as IoU = 0, the final test mIoU is
-0.656 (baseline 0.570).
-
-### Test IoU per class
-
-| class | test voxels | baseline | final |
+| test class | voxels | IoU baseline | IoU final |
 |---|---|---|---|
 | Ground | 2,012,771 | 0.821 | 0.846 |
 | Vegetation | 8,003,244 | 0.947 | 0.959 |
@@ -45,47 +61,124 @@ If the absent Signalling class counts as IoU = 0, the final test mIoU is
 | Fence | 10,802 | 0.570 | 0.877 |
 | Installation | 837 | 0.004 | 0.012 |
 
-### What worked and what did not
+- **Rail precision stays at about 0.74** (recall 0.99). About 35k Ground voxels are
+  predicted as Rail, and 97 % of them lie within 10 cm of a true rail voxel. They sit
+  at the rail edge, where the label boundary is narrower than a 5 cm voxel can resolve.
+- **Installation fails.** Test has only 837 Installation voxels, and the model confuses
+  them with Poles and Vegetation. Signalling occurs in one training tile only.
 
-- **Rail features** gave the biggest gain. Poles, fence and wires improved the
-  most, because the vertical-cylinder features separate tall thin objects
-  from the vegetation around them.
-- **Smoothing** within 0.10 m gave a small extra gain (+0.007 on validation).
-  Larger radii erased parts of the thin rails.
-- **Rail precision stays at about 0.74** (recall 0.99). About 35k Ground voxels
-  are predicted as Rail, and 97 % of them lie within 10 cm of a true rail
-  voxel. These errors sit at the rail edge, where the label boundary is
-  narrower than a 5 cm voxel can resolve. Sleepers are not the cause.
-- **Installation fails** (IoU 0.01). The test split has only 837 Installation
-  voxels, and the model confuses them with Poles and Vegetation. Signalling
-  occurs in one training tile only, and its validation IoU is 0.19.
-- **Transfer risk:** neighbour counts depend on the distance to the scanner,
-  and RGB depends on the lighting. Both help here (removing the counts costs
-  0.06 mIoU), but they may not transfer to another scanner or country.
+<img src="results/figures/final_confusion_test.png" width="560" alt="Test confusion matrix of the final model">
 
-Details: [results/rf_baseline.md](results/rf_baseline.md),
-[results/rf_improvements.md](results/rf_improvements.md),
-[results/final_test.md](results/final_test.md).
+More figures: [ground-truth corridor in three views](results/figures/corridor_3view_sncf_08.png),
+[truth / prediction / errors for a test tile](results/figures/final_topdown_errors_sncf_08.png).
+Details: [rf_baseline.md](results/rf_baseline.md), [rf_improvements.md](results/rf_improvements.md),
+[final_test.md](results/final_test.md).
 
-![Test tile sncf_08: truth, prediction, errors](results/figures/final_topdown_errors_sncf_08.png)
+## Track geometry
 
-## Reproduce
+Each tile is measured three times with the same code: from the raw points labelled
+Rail (reference), from the raw points inside voxels that the model predicts as Rail,
+and from the raw points inside voxels whose true label is Rail. The model never sees
+a label. Development was on validation. Test was run for reporting only.
+
+**Predicted rail vs labelled rail** (per 0.5 m slice, predicted − labelled):
+
+| split | gauge bias | gauge RMSE | cant bias | cant RMSE | twist RMSE |
+|---|---|---|---|---|---|
+| validation | −1.3 mm | 3.3 mm | −0.3 mm | 1.6 mm | 0.62 mm/m |
+| **test** | **−1.0 mm** | **2.5 mm** | **+0.1 mm** | **1.6 mm** | **0.66 mm/m** |
+
+The extra Ground voxels that the model calls Rail lie 12-15 cm below the rail top. The
+gauge is measured 0-30 mm below the top, so it ignores them.
+
+**Per track** (labelled rail, medians over 0.5 m slices). "From centres" is a second
+estimate: the spacing between the rail-head centres minus a nominal 72 mm head.
+
+| split | tile | track | gauge (inner faces) | gauge (from centres) | cant |
+|---|---|---|---|---|---|
+| validation | sncf_09 | 1 | 1431.7 | 1428.9 | +0.3 |
+| validation | sncf_09 | 2 | 1437.0 | 1439.1 | −3.1 |
+| validation | sncf_11 | 1 | 1421.4 | 1427.5 | +1.5 |
+| validation | sncf_11 | 2 | 1436.1 | 1440.1 | +0.5 |
+| test | sncf_04 | 1 | 1421.5 | 1418.6 | +1.1 |
+| test | sncf_04 | 2 | 1437.1 | 1435.1 | 0.0 |
+| test | sncf_08 | 1 | 1424.8 | 1428.2 | +0.6 |
+| test | sncf_08 | 2 | 1433.4 | 1436.5 | −1.9 |
+
+![Gauge, cant and twist along test tile sncf_08, labelled vs predicted rail](results/figures/geometry_sncf_08.png)
+
+- **Cant is near 0**, as expected on straight track (medians −3 to +1.5 mm).
+- **Track 2 measures 1433-1440 mm in every tile**, which is close to the standard
+  1435 mm.
+- **Track 1 measures low in three of four tiles** (1419-1429 mm). Some stray scanner
+  points ("mixed pixels" at the rail-head edge) fall on the inner side of the head.
+  They widen the measured head (up to ~107 mm instead of ~72 mm) and pull the gauge
+  face inwards. A quality check rejects slices where the head is wider than 90 mm.
+  The rail-centre estimate recovers part of the shortfall but not all. Track 1 still
+  measures 5-17 mm narrower than track 2 by both methods. The labelled points show
+  the same result, so the model does not cause it. The data cannot separate a truly
+  narrow track from a scanner-geometry effect: that needs a reference survey or the
+  scanner path.
+- **The gauge-face definition matters.** The inner edge of the head is the innermost
+  points, minus a small share treated as noise. Changing that share moves the median
+  test gauge by about 19 mm: 1416 mm (0 %), 1422 mm (2 %), **1427 mm (5 %, used)**,
+  1435 mm (10 %). The 5 % value was chosen on validation, because it gives a measured
+  head width of about 70 mm (a 60E1 head is 72 mm). The gauge value was not used to
+  choose it. Differences (predicted vs labelled, along the track) are much more
+  reliable than absolute values.
+
+Expect about ±1-2 cm per slice at 2.4 cm point spacing, not the millimetre accuracy
+of a track recording car. Full report: [results/geometry.md](results/geometry.md).
+
+## Limitations and next steps
+
+- **Deep learning model.** Train a point-based network (e.g. KPConv or a sparse 3D
+  CNN) on a cloud GPU and compare it with the Random Forest on the same split.
+- **France vs Hungary.** Train on the French tiles and test on the Hungarian Rail3D
+  subset (different scanner and country). The neighbour-count and RGB features
+  depend on the sensor and may not transfer. Note that the Hungarian data is
+  CC BY-NC 3.0 (non-commercial).
+- **More tiles for rare classes.** Signalling (one training tile) and Installation
+  (837 test voxels) are too rare to learn or to measure reliably.
+- **Raw-point evaluation.** Metrics are on 5 cm voxels. Map the predictions back to
+  every raw point and report IoU there.
+- **Geometry.** Check the gauge against a reference survey. Use the scanner path to
+  model the edge effects. Test on curved track, where real cant and gauge widening occur.
+
+## How to reproduce
 
 ```bash
-python -m venv .venv && .venv/bin/pip install -r requirements.txt
-# put train/, validation/, test/ in the project root, in data/, or set $RAIL3D_DATA_DIR
-.venv/bin/python src/inspect_data.py     # Step 1: data report
-.venv/bin/python src/preprocess.py       # Step 2: 5 cm voxels, blocks
-.venv/bin/python src/features.py         # Step 3: 21 features (~45 min)
-.venv/bin/python src/train_rf.py         # Step 4: baseline RF, tuning on validation
-.venv/bin/python src/features_rail.py    # Step 4b: rail features (train + validation)
-.venv/bin/python src/improve_rf.py       # Step 4b: +A, +A+B, smoothing (validation)
-.venv/bin/python src/select_final.py     # Step 5a: +A vs +A+C, freeze the config
-.venv/bin/python src/features_rail.py --splits test
-.venv/bin/python src/evaluate.py         # Step 5: one-time test evaluation
+python3.11 -m venv .venv && .venv/bin/pip install -r requirements.txt
+# Download the SNCF tiles from Rail3D. Put train/, validation/ and test/ in the
+# project root or in data/, or set RAIL3D_DATA_DIR. The raw files are only read.
+.venv/bin/python src/inspect_data.py                    # 1. data report
+.venv/bin/python src/preprocess.py                      # 2. 5 cm voxels, offset, blocks
+.venv/bin/python src/features.py                        # 3. 21 features (~45 min)
+.venv/bin/python src/sanity_checks.py                   #    feature plots (train only)
+.venv/bin/python src/train_rf.py                        # 4. baseline RF, tuning on validation
+.venv/bin/python src/features_rail.py                   # 4b. rail features (train + validation)
+.venv/bin/python src/improve_rf.py                      # 4b. +A, +A+B, smoothing (validation)
+.venv/bin/python src/select_final.py                    # 5a. +A vs +A+C, freeze the config
+.venv/bin/python src/features_rail.py --splits test     # 5b. rail features for test
+.venv/bin/python src/evaluate.py                        # 5c. one-time test evaluation
+.venv/bin/python src/geometry.py                        # 6. gauge, cant, twist
+.venv/bin/python src/render.py                          #    presentation figures
 ```
 
-Note: the Step 5 report compares against the baseline predictions and
-`results/rf_confusion_counts.npz`. The Step 4 version of `src/evaluate.py`
-wrote them (commit `b3268ba`). To rebuild them from scratch, run that
-version after `train_rf.py`.
+The Step 5 report compares against the baseline predictions and
+`results/rf_confusion_counts.npz`. The Step 4 version of `src/evaluate.py` wrote them
+(commit `b3268ba`). To rebuild them from scratch, run that version after `train_rf.py`.
+Peak memory is ≤ 2.3 GB per tile. The processed arrays need about 3.5 GB of disk.
+
+## Data, credit and licence
+
+- **Data:** Rail3D, SNCF subset. The point clouds come from SNCF Réseau
+  ([data.sncf.com](https://ressources.data.sncf.com/explore/dataset/nuage-points-3d))
+  and are published under the **Open Database License (ODbL)**. The annotated version
+  is from the Rail3D project. The data is not included in this repository.
+- **Please cite Rail3D:** Kharroubi, A., Ballouch, Z., Hajji, R., Yarroudh, A.,
+  Billen, R. (2024). *Multi-Context Point Cloud Dataset and Machine Learning for
+  Railway Semantic Segmentation.* Infrastructures 9(4), 71.
+  [doi:10.3390/infrastructures9040071](https://doi.org/10.3390/infrastructures9040071)
+- **Code:** MIT licence (see [LICENSE](LICENSE)). The figures and tables in `results/`
+  are derived from the ODbL data.

@@ -1,7 +1,11 @@
-numpy
-pandas
-laspy[lazrs]
-open3d
-scikit-learn
-matplotlib>=3.9  # pip once fell back to 3.2.2, which breaks with numpy 2
-scipy
+# Tested with Python 3.11 on macOS (Apple Silicon), versions pinned from the working .venv.
+numpy==2.4.6
+pandas==3.1.2
+scipy==1.17.1
+scikit-learn==1.9.1
+joblib==1.6.0
+matplotlib==3.11.2
+laspy[lazrs]==2.7.0
+lazrs==0.8.2
+# Optional: only for interactive viewing (needs Homebrew libusb on macOS)
+open3d==0.20.0

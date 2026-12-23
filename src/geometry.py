@@ -84,6 +84,7 @@ TRIMS = (0, 2, 5, 10)    # sensitivity check
 MIN_RAIL_POINTS = 20     # per rail per slice
 MIN_BAND_POINTS = 5      # per rail per slice
 HEAD_W_MAX_MM = 90.0     # gauge QC: head band wider than 1.25 x 72 mm = contaminated
+HEAD_W_NOMINAL_MM = 72.0  # 60E1 head width, used only for the centre-spacing diagnosis
 TWIST_BASE_M = 3.0
 PAIR_SPACING_M = (1.40, 1.60)
 PEAK_SEP_M = 0.40
@@ -146,7 +147,8 @@ def rail_slice(s: np.ndarray, u: np.ndarray, h: np.ndarray, fit: np.ndarray, inn
     """Rail top and gauge face in one slice. inner_sign = +1 if the track centre is at larger u."""
     w = np.abs(u - np.polyval(fit, s)) < WINDOW_M
     n = int(w.sum())
-    out = {"n": n, "n_band": 0, "top": np.nan, **{f"face_q{q}": np.nan for q in TRIMS}, "head_w": np.nan}
+    out = {"n": n, "n_band": 0, "top": np.nan, **{f"face_q{q}": np.nan for q in TRIMS}, "head_w": np.nan,
+           "centre": np.nan}
     if n < MIN_RAIL_POINTS:
         return out
     hh, uu = h[w], u[w]
@@ -159,6 +161,7 @@ def rail_slice(s: np.ndarray, u: np.ndarray, h: np.ndarray, fit: np.ndarray, inn
         out[f"face_q{q}"] = np.percentile(b, 100 - q if inner_sign > 0 else q)
     outer = np.percentile(b, FACE_TRIM if inner_sign > 0 else 100 - FACE_TRIM)
     out["head_w"] = abs(out[f"face_q{FACE_TRIM}"] - outer)
+    out["centre"] = np.median(b)  # robust head centre: a few stray points barely move the median
     return out
 
 
@@ -203,6 +206,8 @@ def measure(s: np.ndarray, u: np.ndarray, h: np.ndarray, s0: float, n_slices: in
                 row[f"gauge_q{q}_mm"] = 1000 * (R[f"face_q{q}"] - L[f"face_q{q}"])
             row["gauge_mm"] = row[f"gauge_q{FACE_TRIM}_mm"]
             row["cant_mm"] = 1000 * (R["top"] - L["top"])
+            row["centre_spacing_mm"] = 1000 * (R["centre"] - L["centre"])
+            row["gauge_centre_mm"] = row["centre_spacing_mm"] - HEAD_W_NOMINAL_MM
             rows.append(row)
     return rows, info
 
@@ -251,7 +256,7 @@ def add_twist(df: pd.DataFrame) -> pd.DataFrame:
     valid = ((df[["n_left", "n_right"]].min(axis=1) >= MIN_RAIL_POINTS)
              & (df[["band_left", "band_right"]].min(axis=1) >= MIN_BAND_POINTS))
     df["valid"] = valid
-    for c in ["gauge_mm", "cant_mm"] + [f"gauge_q{q}_mm" for q in TRIMS]:
+    for c in ["gauge_mm", "cant_mm", "centre_spacing_mm", "gauge_centre_mm"] + [f"gauge_q{q}_mm" for q in TRIMS]:
         df.loc[~valid, c] = np.nan
     df["gauge_all_mm"] = df["gauge_mm"]
     df["gauge_qc"] = valid & (df[["head_w_left_mm", "head_w_right_mm"]].max(axis=1) <= HEAD_W_MAX_MM)
@@ -356,6 +361,58 @@ def plot_tile(df: pd.DataFrame, split: str, tile: str, out) -> None:
 # --------------------------------------------------------------------------- #
 # Report
 # --------------------------------------------------------------------------- #
+def centre_diagnosis(df: pd.DataFrame) -> list[str]:
+    """Rail-centre spacing per track: does a low gauge come from stray inner-face points?"""
+    rows = []
+    for (split, tile, tr), d in df[df["set"].isin(["true", "pred"])].groupby(["split", "tile", "track"]):
+        t, p = d[d["set"] == "true"], d[d["set"] == "pred"]
+        rows.append({"split": split, "tile": tile, "track": tr,
+                     "gauge (inner faces, QC)": t["gauge_mm"].median(),
+                     "head width": pd.concat([t["head_w_left_mm"], t["head_w_right_mm"]]).median(),
+                     "centre spacing": t["centre_spacing_mm"].median(),
+                     "gauge from centres": t["gauge_centre_mm"].median(),
+                     "gauge from centres (pred)": p["gauge_centre_mm"].median(),
+                     "centre spacing IQR": q(t["centre_spacing_mm"], 75) - q(t["centre_spacing_mm"], 25)})
+    tab = pd.DataFrame(rows).sort_values(["split", "tile", "track"])
+    nominal = NOMINAL_MM + HEAD_W_NOMINAL_MM
+    low = tab[tab["gauge (inner faces, QC)"] < NOMINAL_MM - 5]
+    ok = low[(low["gauge from centres"] - NOMINAL_MM).abs() <= 5]
+    tr = lambda d: ", ".join(f"{r.tile} track {r.track}" for r in d.itertuples()) or "none"  # noqa: E731
+    return [
+        "## Diagnosis: rail-centre spacing", "",
+        "A second, independent gauge estimate. Head centre = MEDIAN sideways position of the head-band points "
+        "(a few stray points barely move a median, unlike the innermost edge). Centre spacing = right centre - "
+        f"left centre. Gauge from centres = centre spacing - {HEAD_W_NOMINAL_MM:.0f} mm (nominal 60E1 head "
+        f"width), so a normal track gives a spacing of ~{nominal:.0f} mm. Same slices, same points as above; "
+        "no setting was changed. (Note: 'centre spacing minus MEASURED head width' would be identical to the "
+        "inner-face gauge when the centre is the midpoint of the two edges, so it cannot act as a check; the "
+        "nominal width is used instead.)", "",
+        "True-rail values (mm, medians over slices) unless marked `pred`:", "",
+        md_table(tab.round(1), "{:.1f}"), "",
+        f"Tracks whose inner-face gauge is > 5 mm low: {tr(low)}. Of these, gauge from centres within 5 mm of "
+        f"1435 mm: {tr(ok)}.", "",
+        "**Reading.** If a low-gauge track had a normal centre spacing (~1507 mm), the rails would be where "
+        "they should be and the low gauge would come only from stray points on the inner side of the head. "
+        "That is NOT what the data shows:", "",
+        *[f"- Track {k}: centre spacing {g['centre spacing'].min():.0f}-{g['centre spacing'].max():.0f} mm, "
+          f"gauge from centres {g['gauge from centres'].min():.0f}-{g['gauge from centres'].max():.0f} mm, "
+          f"inner-face gauge {g['gauge (inner faces, QC)'].min():.0f}-{g['gauge (inner faces, QC)'].max():.0f} mm "
+          f"(over {len(g)} tiles)." for k, g in tab.groupby("track")],
+        "",
+        "- Stray inner-face points explain PART of the deficit where the head band is clearly contaminated "
+        "(largest head width), but the centre spacing of the low tracks stays ~7-15 mm below nominal. Both "
+        "estimates agree that those tracks measure narrower than the others, in every tile.",
+        "- Two explanations remain and this data cannot separate them: (a) the track really is a few mm "
+        "narrow there; (b) a scanner-geometry effect that shifts the whole head, not just its inner edge (e.g. "
+        "that track seen from further away and from one side only, so the median of the head points is pulled "
+        "towards the visible side). A reference survey or the scanner trajectory would decide it.",
+        "- Predicted rail gives the same centre spacing as true rail (within ~1-2 mm), so the classifier is "
+        "again not the cause.",
+        "",
+        "Caveats: the nominal head width (72 mm) is assumed; the rail type is not given.",
+    ]
+
+
 def interpretation(summ: pd.DataFrame, comp: pd.DataFrame) -> list[str]:
     """Plain-language reading of the numbers (test split if present, else validation)."""
     split = "test" if (comp["split"] == "test").any() else "validation"
@@ -386,7 +443,7 @@ def interpretation(summ: pd.DataFrame, comp: pd.DataFrame) -> list[str]:
         "**Gauge: near 1435 mm on some tracks, 10-15 mm low on others.** True-rail gauge per track (all splits):",
         "", md_table(gt.round(1), "{:.1f}"), "",
         f"Within 5 mm of 1435 mm: {tr(near)}. More than 5 mm low: {tr(low)}. A gauge 10-15 mm below 1435 mm is "
-        "not plausible for a line in service, so these low values are measurement bias, not real track faults. "
+        "unlikely on a line in service, so these low values most likely contain measurement bias; the centre-spacing diagnosis above shows that part of it, but not all, comes from stray inner-face points. "
         "Where it is worst, stray edge points next to the inner side of a rail head widen the head band (head "
         "width up to ~100-120 mm instead of ~72 mm) and pull the gauge face inwards; most of those slices fail "
         "the QC. The effect is in the labelled points too, so it comes from the scan, not from the model. "
@@ -466,6 +523,7 @@ def write_report(df: pd.DataFrame, infos: dict, runtimes: dict, figs: list[str])
          "Gauge, cant and twist along each tile; true rail (blue) and predicted rail (orange) on the same axes. "
          "Gaps in the gauge line = slices rejected by the gauge QC.", "",
          *[f"- `{f}`" for f in figs], "",
+         *centre_diagnosis(df), "",
          *interpretation(summ, comp), "",
          "## Runtime", "", *[f"- {k}: {v['seconds']:.0f} s, peak {v['peak_mem_mb']:,.0f} MB" for k, v in runtimes.items()],
          "", "Per-slice values: `results/geometry_slices.csv`.", ""]

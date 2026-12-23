@@ -26,3 +26,7 @@ models/
 # OS / tools
 .DS_Store
 .ui-loop/
+
+# Models and processed arrays anywhere in the tree
+*.joblib
+data/processed/
