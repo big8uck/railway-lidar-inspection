@@ -17,7 +17,7 @@ Run this ONCE on test, after the final configuration was chosen on validation
 Report: results/final_test.md (+ figures in results/figures/).
 
 The Step-4 baseline report (results/rf_baseline.md) was written by an
-earlier version of this script (git history, commit b3268ba); it is not
+earlier version of this script (git history, commit 317c909); it is not
 overwritten.
 
 Usage:
