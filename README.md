@@ -175,6 +175,24 @@ that give a valid value.
   rail, the RMSE is 10 mm at 25 % of the points and at 10 mm noise. It is about as large
   with perfect labels, so the scan is the limit there, not the model.
 
+**Training on thinned scans.** A second model was trained on randomly thinned copies of the
+training tiles, with the same features and settings. It repairs most of the failure at
+10 %, but it is slightly worse on full scans, so the frozen model stays the final one.
+Each cell shows frozen → density-trained:
+
+| points kept | mIoU | Rail IoU | cant measurable | gauge measurable |
+|---|---|---|---|---|
+| 100 % | 0.739 → 0.707 | 0.78 → 0.76 | 100 → 100 % | 54 → 54 % |
+| 50 % | 0.745 → 0.724 | 0.77 → 0.75 | 100 → 100 % | 58 → 58 % |
+| 25 % | 0.706 → 0.727 | 0.76 → 0.73 | 99 → 100 % | 63 → 63 % |
+| 10 % | 0.580 → 0.717 | 0.30 → 0.67 | 0 → 45 % | 0 → 31 % |
+
+The extra measurable slices at 10 % are not better geometry. There, 31 % of the voxels
+that the new model calls Rail are Ground, and these points help slices pass the
+minimum point count. The gauge RMSE is 23 mm, so the gauge is not usable at 10 %. One
+training scan kept 9.6 % of its points, so 10 % is not an unseen density. This is one
+training run and two validation tiles: small differences can be chance.
+
 **Injected faults** (sncf_09). The rail was moved, or balls of vegetation points were added.
 
 | fault | alarm raised |
@@ -198,7 +216,8 @@ These are easy, synthetic faults, and the result has clear limits:
   are found.
 - **The clearance envelope is simplified:** a rectangle, not a real structure gauge.
 
-Full reports: [robustness.md](results/robustness.md), [defects.md](results/defects.md).
+Full reports: [robustness.md](results/robustness.md),
+[density_aug.md](results/density_aug.md), [defects.md](results/defects.md).
 
 ## Limitations and next steps
 
@@ -239,6 +258,9 @@ python3.11 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python src/defects.py --step run              #    injected faults (~70 min)
 .venv/bin/python src/robustness.py --step report
 .venv/bin/python src/defects.py --step report
+.venv/bin/python src/density_aug.py --step train        # 8. thinned training scans, fit
+.venv/bin/python src/density_aug.py --step eval         #    thinned validation scans
+.venv/bin/python src/density_aug.py --step report
 ```
 
 The Step 5 report compares against the baseline predictions and
