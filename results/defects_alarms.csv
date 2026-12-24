@@ -1,0 +1,9 @@
+run,alarm,track,from_m,to_m,peak,at fault
+gauge10,gauge,2,45.000,48.500,14.886,True
+gauge10,gauge,2,49.500,56.000,20.711,True
+gauge20,gauge,2,43.500,56.000,28.510,True
+gauge30,gauge,2,43.500,56.500,38.497,True
+twist10,twist,2,48.500,50.000,-3.843,True
+twist10,twist,2,54.000,57.000,5.076,True
+twist20,twist,2,47.000,52.000,-6.256,True
+twist20,twist,2,53.500,58.000,8.071,True

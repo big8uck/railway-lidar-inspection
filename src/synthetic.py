@@ -42,7 +42,7 @@ from train_rf import predict_file
 SPLIT = "validation"
 SYN_DIR = PROCESSED_DIR / "synthetic"
 EXTRA = SYN_DIR / "extra"
-MIN_FREE_GB = 2.0
+MIN_FREE_GB = 2.5
 
 
 def tiles() -> list[str]:

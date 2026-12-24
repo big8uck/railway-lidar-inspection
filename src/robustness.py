@@ -21,11 +21,13 @@ Plain-language notes
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 
 import joblib
 import numpy as np
+import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 
 from improve_rf import CONFIGS, train_matrix
@@ -33,7 +35,8 @@ from pointio import load_points
 from rfcommon import miou_present
 from runinfo import run_isolated
 from synthetic import (
-    SYN_DIR, cached, check_space, clean_geometry, cleanup, paths, raw_path, run_pipeline, store, tiles, write_ply,
+    SYN_DIR, cached, check_space, clean_geometry, clean_stats_job, cleanup, paths, raw_path, run_pipeline, store, tiles,
+    write_ply,
 )
 from train_rf import BASE_PARAMS
 
@@ -88,6 +91,20 @@ def run_setting(name: str, keep: float, sigma: float, clean: dict[str, dict], on
     return total
 
 
+def check_control(tile: str) -> None:
+    """The control run must reproduce the frozen model's stored result exactly."""
+    got, want = cached(CONTROL, tile), run_isolated(clean_stats_job, (tile,))
+    rules = json.loads((SYN_DIR / "metrics" / "rules.json").read_text())
+    g, w = pd.DataFrame(got["slices_final"]), pd.DataFrame(rules["slices"][tile])
+    cols = ["set", "track", "slice", "gauge_mm", "cant_mm", "twist_mm_per_m"]
+    checks = {"confusion matrix": got["cm_final"] == want["cm_final"],
+              "feature statistics": got["features"] == want["features"],
+              "track slices": g[cols].astype({"gauge_mm": float}).equals(w[cols].astype({"gauge_mm": float}))}
+    print(f"control {tile}: mIoU {miou_present(np.array(got['cm_final'])):.4f}, identical: {checks}", flush=True)
+    if not all(checks.values()):
+        raise SystemExit("control run differs from the frozen model")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--step", choices=["prepare", "first", "rest", "report"], required=True)
@@ -103,9 +120,9 @@ def main() -> int:
         if not RATIO_MODEL.exists():
             r = run_isolated(fit_ratio_model, (str(RATIO_MODEL),))
             print(f"+A+B comparison model: {r['seconds']:.0f}s", flush=True)
-        run_setting(CONTROL, 1.0, 0.0, clean, [tiles()[0]])
-        cm = np.array(cached(CONTROL, tiles()[0])["cm_final"])
-        print(f"control mIoU {miou_present(cm):.4f}")
+        run_setting(CONTROL, 1.0, 0.0, clean)
+        for t in tiles():
+            check_control(t)
     elif step == "first":
         name = next(iter(SETTINGS))
         s = run_setting(name, *SETTINGS[name], clean)

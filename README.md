@@ -148,6 +148,58 @@ estimate: the spacing between the rail-head centres minus a nominal 72 mm head.
 Expect about ±1-2 cm per slice at 2.4 cm point spacing, not the millimetre accuracy
 of a track recording car. Full report: [results/geometry.md](results/geometry.md).
 
+## Robustness and defect tests
+
+Both tests change the **raw** validation points and then run the unchanged pipeline with
+the frozen model. Nothing was tuned, and the test split was not used.
+
+**Sparser and noisier scans** (sncf_09 and sncf_11). "Measurable" = share of 0.5 m slices
+that give a valid value.
+
+| scan | mIoU | Rail IoU | cant measurable | gauge measurable |
+|---|---|---|---|---|
+| clean | 0.739 | 0.78 | 100 % | 54 % |
+| 50 % of points | 0.745 | 0.77 | 100 % | 58 % |
+| 25 % of points | 0.706 | 0.76 | 99 % | 63 % |
+| 10 % of points | 0.580 | 0.30 | 0 % | 0 % |
+| 10 mm noise | 0.737 | 0.78 | 100 % | 34 % |
+| 20 mm noise | 0.700 | 0.61 | 100 % | 6 % |
+| 25 % + 10 mm noise | 0.705 | 0.75 | 99 % | 49 % |
+
+- **The segmentation holds down to 25 % of the points and fails at 10 %.** The raw
+  neighbour counts are the likely cause: they shift with density. A comparison model with
+  count *ratios* scores lower on the clean scan (0.715) but reaches 0.688 at 10 %.
+- **The gauge is more fragile than the segmentation.** 10 mm of noise leaves the mIoU
+  unchanged but widens the measured rail head, so quality control rejects more slices.
+- **The gauge error grows before the segmentation fails.** Against the clean labelled
+  rail, the RMSE is 10 mm at 25 % of the points and at 10 mm noise. It is about as large
+  with perfect labels, so the scan is the limit there, not the model.
+
+**Injected faults** (sncf_09). The rail was moved, or balls of vegetation points were added.
+
+| fault | alarm raised |
+|---|---|
+| gauge widened by 10, 20 and 30 mm over 10 m | 3 of 3 |
+| rail lowered by 10 and 20 mm (twist) | 2 of 2 |
+| vegetation inside the clearance envelope | 5 of 5 |
+| vegetation just outside the envelope | 0 of 5 (correct) |
+
+![Injected gauge and twist faults with the alarms](results/figures/defects_track.png)
+
+These are easy, synthetic faults, and the result has clear limits:
+
+- **The gauge false-alarm rate is uncertain.** The 5 mm threshold was set to give no alarm
+  on the clean validation tiles. In practice it rests on sncf_09 only, because sncf_11 has
+  too few valid gauge slices after quality control.
+- **sncf_11 has no working gauge alarm.** For the same reason, even a 30 mm fault gives no
+  alarm there. Such track must be reported as "not measured", not as good.
+- **10 mm is close to the detection limit.** With the fault placed at every possible
+  position on sncf_09, 91-97 % of the 10 mm gauge faults and all faults of 15 mm or more
+  are found.
+- **The clearance envelope is simplified:** a rectangle, not a real structure gauge.
+
+Full reports: [robustness.md](results/robustness.md), [defects.md](results/defects.md).
+
 ## Limitations and next steps
 
 - **Deep learning model.** Train a point-based network (e.g. KPConv or a sparse 3D
@@ -181,6 +233,12 @@ python3.11 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python src/evaluate.py                        # 5c. one-time test evaluation
 .venv/bin/python src/geometry.py                        # 6. gauge, cant, twist
 .venv/bin/python src/render.py                          #    presentation figures
+.venv/bin/python src/defects.py --step rules            # 7. alarm thresholds (run this first)
+.venv/bin/python src/robustness.py --step prepare       #    comparison model, control run
+.venv/bin/python src/robustness.py --step rest          #    degraded scans (~75 min)
+.venv/bin/python src/defects.py --step run              #    injected faults (~70 min)
+.venv/bin/python src/robustness.py --step report
+.venv/bin/python src/defects.py --step report
 ```
 
 The Step 5 report compares against the baseline predictions and

@@ -1,0 +1,6 @@
+run,pred injected,pred measured,pred slices,pred RMSE,true injected,true measured,true slices,true RMSE,alarms at fault,alarms elsewhere,alarm from-to (m)
+gauge10,10.000,10.001,20 of 20,0.132,10.000,10.000,20 of 20,0.163,2,0,45.0-48.5; 49.5-56.0
+gauge20,20.000,20.036,20 of 20,0.284,20.000,20.000,20 of 20,0.264,1,0,43.5-56.0
+gauge30,30.000,30.039,20 of 20,0.427,30.000,30.000,20 of 20,0.454,1,0,43.5-56.5
+twist10,3.056,3.010,4 of 4,0.118,3.056,3.082,4 of 4,0.115,2,0,48.5-50.0; 54.0-57.0
+twist20,6.111,6.084,4 of 4,0.145,6.111,6.128,4 of 4,0.164,2,0,47.0-52.0; 53.5-58.0
