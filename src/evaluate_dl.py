@@ -116,8 +116,8 @@ Segmentation metrics are on 5 cm voxels. Both models are scored by the same code
 
 ## How to read this
 
-- Both models were chosen on these validation tiles, so both scores are optimistic. The DL model had one choice for each
-  epoch ({info["epochs_done"]}).
+- Both models were chosen on these validation tiles, so both scores are optimistic. The DL epoch is the best of
+  {info.get("epochs_validated", info["epochs_done"])} validated epochs.
 - There are two tiles from one scanner and one training run. Small differences can be chance.
 - Rare classes (Signalling, Installation) move the mIoU a lot. Read the per-class rows.
 - The geometry rows compare predicted rail with labelled rail in the same scan, on slices that are valid in both. The two
