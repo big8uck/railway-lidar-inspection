@@ -98,6 +98,13 @@ gauge false-alarm rate is uncertain.
 
 Details: [robustness](results/robustness.md) · [thinned training](results/density_aug.md) · [faults](results/defects.md)
 
+## Inspection report
+
+One page per tile, as a track engineer could receive it: [sncf_09](results/figures/inspection_sncf_09.png) and
+[sncf_11](results/figures/inspection_sncf_11.png). Track with too few good gauge values is shown as "not checked", never
+as good. On sncf_11 the page reports plants at two places. The labels confirm both, but they also show four very low
+plant groups (up to 14 cm) that the model misses.
+
 ## France to Hungary
 
 The French models ran on six Hungarian tiles from another scanner, with no training or tuning there.
@@ -154,6 +161,7 @@ Download the SNCF tiles from Rail3D. Put `train/`, `validation/` and `test/` in 
 .venv/bin/python src/defects.py --step run              #    injected faults (~70 min)
 .venv/bin/python src/robustness.py --step report
 .venv/bin/python src/defects.py --step report
+.venv/bin/python src/inspection_report.py               #    one-page inspection reports
 .venv/bin/python src/density_aug.py --step train        # 8. thinned training scans
 .venv/bin/python src/density_aug.py --step eval
 .venv/bin/python src/density_aug.py --step report
