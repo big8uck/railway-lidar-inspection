@@ -20,6 +20,7 @@ train. Measurements from a scan can help to target inspections.
 | Does it work on sparser scans? | Yes, down to 25 % of the points. It fails at 10 % |
 | Does it find track faults? | All 5 injected gauge and twist faults on one tile. A second tile has no working gauge alarm |
 | Does it work in another country? | **Not well.** mIoU falls from 0.74 to 0.49 on Hungarian scans |
+| Does the model know when it is wrong? | **Mostly.** Low confidence marks 72 % of the errors in Hungary |
 
 mIoU is the mean overlap between prediction and truth over the classes present (1 = perfect), measured on
 5 cm voxels. The 2.5 mm is
@@ -117,7 +118,14 @@ The French models ran on six Hungarian tiles from another scanner, with no train
 - **A low second track is mostly missed** (16 % found). Swapping features shows that its height and local
   shape mislead the model.
 
-Details: [cross-country test](results/cross_country.md)
+**Can it warn the user?** Voxels with a low confidence are marked for review. The limit was set in France, where it
+marks 10 %. In Hungary it marks 21 % of the voxels, and these contain 72 % of the errors. It also marks 95 % of the
+buildings, a class that the model has never seen. But 28 % of the errors still look certain, so this is a warning and
+not a guarantee.
+
+![Share of voxels marked for review](results/figures/confidence_review.png)
+
+Details: [cross-country test](results/cross_country.md) · [confidence](results/confidence.md)
 
 ## Limits and next steps
 
@@ -168,6 +176,8 @@ Download the SNCF tiles from Rail3D. Put `train/`, `validation/` and `test/` in 
 .venv/bin/python src/cross_country.py --step run        # 9. Hungarian tiles in hmls/ (~60 min)
 .venv/bin/python src/second_track.py                    #    feature-swap test
 .venv/bin/python src/cross_country.py --step report
+.venv/bin/python src/confidence.py --step run           #    does the model know when it is wrong?
+.venv/bin/python src/confidence.py --step report
 ```
 
 Peak memory is at most 2.3 GB per tile. The processed French arrays need about 3.5 GB of disk. The final test
@@ -187,6 +197,6 @@ rebuild them, run that version after `train_rf.py`.
   Cloud Dataset and Machine Learning for Railway Semantic Segmentation.* Infrastructures 9(4), 71.
   [doi:10.3390/infrastructures9040071](https://doi.org/10.3390/infrastructures9040071)
 - **This repository** contains no point clouds. Code: [MIT](LICENSE). Files in `results/` are derived from the ODbL
-  data, except `cross_country.md` and `cross_country_iou.png` (Hungarian data).
+  data, except the cross-country and confidence reports and figures (also Hungarian data).
 - **AI assistance:** Developed with Claude Code as a coding assistant; problem framing, experiment design and
   evaluation decisions are my own.
