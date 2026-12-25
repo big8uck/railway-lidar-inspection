@@ -35,3 +35,6 @@ data/processed/
 
 # Local assistant notes (not published)
 CLAUDE.md
+
+# Voxel tiles, checkpoints and predictions for Colab (never commit)
+colab_data/
