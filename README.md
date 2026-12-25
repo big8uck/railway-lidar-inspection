@@ -1,5 +1,7 @@
 # Railway LiDAR: from point cloud to track gauge
 
+[![tests](https://github.com/big8uck/railway-lidar-inspection/actions/workflows/tests.yml/badge.svg)](https://github.com/big8uck/railway-lidar-inspection/actions/workflows/tests.yml)
+
 Labels every point of a railway laser scan (rail, wires, poles, vegetation and more), then
 **measures the track** from the points labelled as rail. It uses hand-made geometric features
 and a Random Forest, and runs on a laptop with 8 GB of RAM and no GPU.
@@ -69,7 +71,11 @@ Details: [baseline](results/rf_baseline.md) · [improvements](results/rf_improve
 - **One track measures 5-17 mm narrower than the other in every tile.** The labelled points show the same,
   so the model is not the cause. Stray scanner points explain part of it. The rest needs a reference survey.
 
-Details: [geometry](results/geometry.md)
+- **The measuring code is tested on an artificial track** with known values. It returns the gauge within 2 mm, the
+  cant within 1 mm and the twist within 0.3 mm/m, also on a curve. If the scan has no points on the side of the rail
+  head, the gauge reads about 7 mm too wide.
+
+Details: [geometry](results/geometry.md) · [tests](tests/test_geometry.py)
 
 ## Stress tests
 
@@ -116,6 +122,12 @@ Details: [cross-country test](results/cross_country.md)
 
 ```bash
 python3.11 -m venv .venv && .venv/bin/pip install -r requirements.txt
+```
+
+Test the measuring code (a few seconds, no data needed):
+
+```bash
+.venv/bin/python -m unittest discover -s tests -v
 ```
 
 Download the SNCF tiles from Rail3D. Put `train/`, `validation/` and `test/` in the project root.
