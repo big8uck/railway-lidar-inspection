@@ -64,6 +64,8 @@ points.
 
 ## Results per class (all tiles together)
 
+![IoU per class, France against Hungary](figures/cross_country_iou.png)
+
 | class | true voxels | frozen (+A+C) | density-trained | count ratios (+A+B+C) | France, frozen (+A+C) | France, density-trained | France, count ratios (+A+B+C) |
 |---|---|---|---|---|---|---|---|
 | Ground | 5,323,267 | 0.811 | 0.790 | 0.807 | 0.866 | 0.873 | 0.865 |
@@ -90,7 +92,26 @@ points.
 | short second track | 42.5 | 7,769 | 16.3 | 31.5 | 25.1 | 12.2 | 41.3 |
 
 The models find the long track but miss most of the short one. The missed voxels are predicted as Ground. The short track
-is lower and gives brighter laser returns. The low height is a probable reason, but this was not tested.
+is lower and gives brighter laser returns.
+
+**Why? A swap test** (`src/second_track.py`). One group of features of the short track is replaced by values of the long
+track. Then the unchanged model predicts again. The table shows the rail recall in %. The reverse swap is on the right.
+This test has no smoothing, so its recall without a swap is a little different from the table above.
+
+| features swapped | short track, frozen (+A+C) | short track, density-trained | short track, count ratios (+A+B+C) | long track, frozen (+A+C) | long track, density-trained | long track, count ratios (+A+B+C) |
+|---|---|---|---|---|---|---|
+| none | 21.5 | 34.9 | 30.2 | 97.3 | 87.9 | 92.7 |
+| height | 67.8 | 77.0 | 68.0 | 79.2 | 70.3 | 75.4 |
+| intensity | 31.8 | 53.4 | 42.4 | 97.4 | 87.1 | 92.8 |
+| colour | 21.0 | 31.5 | 29.2 | 96.5 | 88.1 | 92.4 |
+| neighbour counts | 35.6 | 34.1 | 31.5 | 95.6 | 87.8 | 93.1 |
+| shape | 64.7 | 65.9 | 70.3 | 84.3 | 81.0 | 79.9 |
+
+- **Height and local shape matter most, about equally.** For the frozen model, the recall of the short track rises from
+  21 % to 68 % with the height features of the long track, and to 65 % with its shape features.
+- Intensity matters less, colour does not help, and neighbour counts help only the frozen model.
+- A rail that lies low in the ballast probably changes both height and shape. The swap shows what the model uses, not the
+  physical reason. It is one tile and one track.
 
 ### Building (no French class)
 
@@ -197,7 +218,7 @@ makes Rail worse (0.557), so the headline version stays.
 - After hmls_12, before the other five tiles: the direction limit, the limit for rare classes, the three models.
 - During the run, before the scores of the five tiles were seen: main track only. The measuring code found no rail pair in
   hmls_20, not even in the labels.
-- After all results: the "6 classes" columns, the table of the second track, and the explanations.
+- After all results: the "6 classes" columns, the tests of the second track, and the explanations.
 
 ## Data and licence
 

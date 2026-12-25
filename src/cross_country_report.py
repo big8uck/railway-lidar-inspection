@@ -147,9 +147,55 @@ def second_track(tile: str = "hmls_20") -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def swap_table() -> pd.DataFrame:
+    """Result of src/second_track.py: rail recall after one group of features is swapped between the tracks."""
+    x = cached("second_track")
+    if not x:
+        raise SystemExit("Run src/second_track.py first")
+    return pd.DataFrame([{"features swapped": "none" if g == "unchanged" else g,
+                          **{f"{side} track, {LABEL[m]}": x[m]["recall"][side][g] for side in ("short", "long") for m in MODELS}}
+                         for g in x["frozen"]["recall"]["short"]])
+
+
+def figure(classes: pd.DataFrame) -> None:
+    """IoU for each class, France against Hungary (frozen model). Summary numbers only, no points."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    c = classes.sort_values(f"France, {LABEL['frozen']}").reset_index(drop=True)
+    ink, ink2, y = "#191919", "#666666", np.arange(len(c))
+    fig, ax = plt.subplots(figsize=(8, 5.4), dpi=160)
+    for off, col, colour, name in ((0.2, f"France, {LABEL['frozen']}", "#257de0", "France (validation)"),
+                                   (-0.2, LABEL["frozen"], "#f47230", "Hungary")):
+        ax.barh(y + off, c[col], 0.36, color=colour, label=name)
+        for yi, v in zip(y + off, c[col]):
+            ax.text(v + 0.01, yi, f"{v:.2f}", va="center", color=ink, fontsize=8.5)
+    ax.set_yticks(y, c["class"], color=ink, fontsize=10)
+    ax.set_xlim(0, 1.05)
+    ax.set_xticks([0, 0.25, 0.5, 0.75, 1])
+    ax.tick_params(axis="both", length=0)
+    ax.tick_params(axis="x", colors=ink2, labelsize=9)
+    ax.set_xlabel("IoU (1 = perfect)", color=ink2, fontsize=9)
+    ax.grid(axis="x", color="#e7e7e7", lw=0.8)
+    ax.set_axisbelow(True)
+    ax.spines[:].set_visible(False)
+    ax.set_title("Trained in France, tested in Hungary: every class drops, Fence the most", loc="left",
+                 color=ink, fontsize=12, fontweight="bold", pad=30)
+    ax.legend(loc="lower left", bbox_to_anchor=(-0.01, 1.0), ncol=2, frameon=False, fontsize=9.5, labelcolor=ink2,
+              handlelength=1, handleheight=1)
+    fig.tight_layout()
+    fig.savefig(RESULTS_DIR / "figures" / "cross_country_iou.png")
+    plt.close(fig)
+
+
 def write_report() -> None:
     d = build()
     t, second = tables(d), second_track()
+    figure(t["classes"])
+    swap = swap_table()
+    w = swap.set_index("features swapped")[f"short track, {LABEL['frozen']}"]
     h, g, a = t["headline"].set_index("model"), t["geometry"], t["direction"].set_index("tile")
     c, it = t["classes"].set_index("class"), t["intensity"].set_index("version")
     ga = g[g["tile"] == "all"].set_index("model")
@@ -219,6 +265,8 @@ points.
 
 ## Results per class (all tiles together)
 
+![IoU per class, France against Hungary](figures/cross_country_iou.png)
+
 {table(t["classes"], 3)}
 
 - **Fence:** {share[ix["Fence"], ix["Installation"]]:.0f} % of the true Fence voxels are predicted as Installation and
@@ -233,7 +281,19 @@ points.
 {table(second, 1)}
 
 The models find the long track but miss most of the short one. The missed voxels are predicted as Ground. The short track
-is lower and gives brighter laser returns. The low height is a probable reason, but this was not tested.
+is lower and gives brighter laser returns.
+
+**Why? A swap test** (`src/second_track.py`). One group of features of the short track is replaced by values of the long
+track. Then the unchanged model predicts again. The table shows the rail recall in %. The reverse swap is on the right.
+This test has no smoothing, so its recall without a swap is a little different from the table above.
+
+{table(swap, 1)}
+
+- **Height and local shape matter most, about equally.** For the frozen model, the recall of the short track rises from
+  {w["none"]:.0f} % to {w["height"]:.0f} % with the height features of the long track, and to {w["shape"]:.0f} % with its shape features.
+- Intensity matters less, colour does not help, and neighbour counts help only the frozen model.
+- A rail that lies low in the ballast probably changes both height and shape. The swap shows what the model uses, not the
+  physical reason. It is one tile and one track.
 
 ### Building (no French class)
 
@@ -291,7 +351,7 @@ makes Rail worse ({it.loc[LABEL["frozen_matched"], "Rail IoU"]:.3f}), so the hea
 - After hmls_12, before the other five tiles: the direction limit, the limit for rare classes, the three models.
 - During the run, before the scores of the five tiles were seen: main track only. The measuring code found no rail pair in
   hmls_20, not even in the labels.
-- After all results: the "6 classes" columns, the table of the second track, and the explanations.
+- After all results: the "6 classes" columns, the tests of the second track, and the explanations.
 
 ## Data and licence
 
