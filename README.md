@@ -19,6 +19,7 @@ train. Measurements from a scan can help to target inspections.
 | Can it measure the track? | Gauge from predicted rail points agrees with labelled rail points to **2.5 mm RMSE** (cant 1.6 mm) |
 | Does it work on sparser scans? | Yes, down to 25 % of the points. It fails at 10 % |
 | Does it find track faults? | All 5 injected gauge and twist faults on one tile. A second tile has no working gauge alarm |
+| Is deep learning better? | **Not overall.** A point transformer has mIoU 0.72 against 0.74 (validation), but it is a little better on rail |
 | Does it work in another country? | **Not well.** mIoU falls from 0.74 to 0.49 on Hungarian scans |
 | Does the model know when it is wrong? | **Mostly.** Low confidence marks 72 % of the errors in Hungary |
 
@@ -63,6 +64,24 @@ agreement with the labels. The absolute gauge accuracy is only about ±1-2 cm pe
 - **Installation fails.** It has only 837 test voxels. The test tiles contain no signalling.
 
 Details: [baseline](results/rf_baseline.md) · [improvements](results/rf_improvements.md) · [final test](results/final_test.md)
+
+## Random Forest against deep learning
+
+A reduced Point Transformer V3 was trained from zero on the same three tiles (40 epochs, 4 hours on a free T4 GPU).
+Both models are scored by the same code on the validation tiles. The test tiles were not used.
+
+| Validation | Random Forest | Point transformer |
+|---|---|---|
+| mIoU | **0.739** | 0.724 |
+| Rail IoU | 0.78 | **0.80** |
+| Fence IoU | **0.96** | 0.81 |
+| Signalling IoU | 0.19 | **0.39** |
+| Gauge RMSE against labelled rail | 3.3 mm | **2.7 mm** |
+
+With so little data, the hand-made features are as good as the network overall. This is one training run and two
+tiles, so small differences can be chance. The Random Forest stays the final model.
+
+Details: [comparison](results/dl_comparison.md) · [training notebook](colab/dl_segmentation.ipynb)
 
 ## Track geometry
 
@@ -131,7 +150,7 @@ Details: [cross-country test](results/cross_country.md) · [confidence](results/
 
 - **More varied training data:** several countries and scanners, and more signalling and installation.
 - **A reference survey** to check the absolute gauge.
-- **Deep learning:** a comparison with a point transformer on the same split is in progress.
+- **Deep learning with more data:** the network had only three training tiles and no pre-training.
 
 ## Reproduce
 
@@ -178,6 +197,8 @@ Download the SNCF tiles from Rail3D. Put `train/`, `validation/` and `test/` in 
 .venv/bin/python src/cross_country.py --step report
 .venv/bin/python src/confidence.py --step run           #    does the model know when it is wrong?
 .venv/bin/python src/confidence.py --step report
+.venv/bin/python src/export_colab.py                    # 10. files for the GPU notebook (colab/)
+.venv/bin/python src/evaluate_dl.py                     #    needs colab_data/dl_predictions/
 ```
 
 Peak memory is at most 2.3 GB per tile. The processed French arrays need about 3.5 GB of disk. The final test
@@ -198,5 +219,6 @@ rebuild them, run that version after `train_rf.py`.
   [doi:10.3390/infrastructures9040071](https://doi.org/10.3390/infrastructures9040071)
 - **This repository** contains no point clouds. Code: [MIT](LICENSE). Files in `results/` are derived from the ODbL
   data, except the cross-country and confidence reports and figures (also Hungarian data).
+- **Network code:** the notebook installs the `point-transformer-v3` package (Pointcept team, CC BY-NC 4.0).
 - **AI assistance:** Developed with Claude Code as a coding assistant; problem framing, experiment design and
   evaluation decisions are my own.
