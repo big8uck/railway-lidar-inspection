@@ -4,6 +4,8 @@ data/
 train/
 validation/
 test/
+# Hungarian Rail3D tiles (CC BY-NC 3.0)
+hmls/
 *.ply
 *.las
 *.laz

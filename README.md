@@ -219,20 +219,42 @@ These are easy, synthetic faults, and the result has clear limits:
 Full reports: [robustness.md](results/robustness.md),
 [density_aug.md](results/density_aug.md), [defects.md](results/defects.md).
 
+## Cross-country test: Hungary
+
+The models trained on the French tiles were tested on six Hungarian Rail3D tiles (another
+scanner, another country). Nothing was trained or tuned on Hungary. The French columns
+are from the validation tiles.
+
+| model | mIoU Hungary | mIoU France | Rail IoU Hungary | Rail IoU France |
+|---|---|---|---|---|
+| frozen | 0.485 | 0.739 | 0.66 | 0.78 |
+| trained on thinned scans | 0.489 | 0.707 | 0.79 | 0.76 |
+| count ratios, no raw counts | 0.481 | 0.715 | 0.77 | 0.77 |
+
+- **The segmentation does not transfer well.** Fence falls from 0.96 to 0.23 (81 % of its
+  voxels are in one tile), and poles from 0.84 to 0.55.
+- **Less use of raw point density helps Rail, but not the mIoU.** Both alternative models
+  have a better Rail IoU than the frozen model on all six tiles.
+- **Track geometry agrees with the labelled rail** on the main track: gauge RMSE 0.7 mm,
+  cant RMSE 0.8 mm, also on curves. The labels set the curve and the track position, so
+  this tests the predicted rail points and not a full measuring system.
+- **Two failures:** the models find only 16-32 % of a low second track in hmls_20. In
+  hmls_04 the track direction is 15° wrong, and the check made for this did not flag it.
+
+Full report: [cross_country.md](results/cross_country.md).
+
 ## Limitations and next steps
 
 - **Deep learning model.** Train a point-based network (e.g. KPConv or a sparse 3D
   CNN) on a cloud GPU and compare it with the Random Forest on the same split.
-- **France vs Hungary.** Train on the French tiles and test on the Hungarian Rail3D
-  subset (different scanner and country). The neighbour-count and RGB features
-  depend on the sensor and may not transfer. Note that the Hungarian data is
-  CC BY-NC 3.0 (non-commercial).
+- **Transfer to other networks.** The model loses about a third of its mIoU in Hungary.
+  Training data from more than one country and scanner is the next thing to try.
 - **More tiles for rare classes.** Signalling (one training tile) and Installation
   (837 test voxels) are too rare to learn or to measure reliably.
 - **Raw-point evaluation.** Metrics are on 5 cm voxels. Map the predictions back to
   every raw point and report IoU there.
 - **Geometry.** Check the gauge against a reference survey. Use the scanner path to
-  model the edge effects. Test on curved track, where real cant and gauge widening occur.
+  model the edge effects.
 
 ## How to reproduce
 
@@ -261,6 +283,8 @@ python3.11 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python src/density_aug.py --step train        # 8. thinned training scans, fit
 .venv/bin/python src/density_aug.py --step eval         #    thinned validation scans
 .venv/bin/python src/density_aug.py --step report
+.venv/bin/python src/cross_country.py --step run        # 9. Hungarian tiles in hmls/ (~60 min)
+.venv/bin/python src/cross_country.py --step report
 ```
 
 The Step 5 report compares against the baseline predictions and
@@ -278,7 +302,12 @@ Peak memory is ≤ 2.3 GB per tile. The processed arrays need about 3.5 GB of di
   Billen, R. (2024). *Multi-Context Point Cloud Dataset and Machine Learning for
   Railway Semantic Segmentation.* Infrastructures 9(4), 71.
   [doi:10.3390/infrastructures9040071](https://doi.org/10.3390/infrastructures9040071)
+- **Hungarian test tiles:** Cserép, M. (2022). *Hungarian MLS point clouds of railroad
+  environment and annotated ground truth data.* Mendeley Data.
+  [doi:10.17632/ccxpzhx9dj.1](https://doi.org/10.17632/ccxpzhx9dj.1). Labels from Rail3D.
+  Licence **CC BY-NC 3.0** (non-commercial). Used for testing only. The repository contains
+  only summary numbers, no points.
 - **Code:** MIT licence (see [LICENSE](LICENSE)). The figures and tables in `results/`
-  are derived from the ODbL data.
+  are derived from the ODbL data, except `cross_country.md` (Hungarian data).
 - **AI assistance:** Developed with Claude Code as a coding assistant; problem framing,
   experiment design and evaluation decisions are my own.
